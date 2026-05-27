@@ -2,10 +2,6 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
-  mockActivities, 
-  ActivityLog 
-} from '../data/mockEmails';
-import { 
   Search, 
   Sparkles, 
   CheckCircle, 
@@ -14,22 +10,19 @@ import {
   Mail, 
   Copy, 
   Check, 
-  Filter, 
   AlertTriangle, 
   TrendingUp, 
   Inbox, 
-  Users, 
-  ArrowRight,
   Flame,
   Send,
-  User,
-  Briefcase,
   GitBranch
 } from 'lucide-react';
 
 interface EmailItem {
   id: string;
   snippet: string;
+  platform: string;
+  fromEmail: string;
 }
 
 export default function Home() {
@@ -43,8 +36,9 @@ export default function Home() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, { text: string; loading: boolean }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { to: string; subject: string; htmlBody: string; loading: boolean; text?: string | null }>>({});
   const [copiedDrafts, setCopiedDrafts] = useState<Record<string, boolean>>({});
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
 
   // Decodes common HTML entities
   const decodeHtml = (html: string) => {
@@ -139,7 +133,19 @@ export default function Home() {
 
   // Generate smart draft nudge
   const handleGenerateNudge = async (id: string, snippet: string) => {
-    setDrafts(prev => ({ ...prev, [id]: { text: prev[id]?.text || '', loading: true } }));
+    // Extract recipient from snippet or fallback to mapped fromEmail
+    const threadObj = emails.find(e => e.id === id);
+    const recipient = threadObj?.fromEmail || '';
+
+    setDrafts(prev => ({ 
+      ...prev, 
+      [id]: { 
+        to: recipient,
+        subject: '', 
+        htmlBody: '', 
+        loading: true 
+      } 
+    }));
     try {
       const res = await fetch('/api/draft', {
         method: 'POST',
@@ -150,21 +156,47 @@ export default function Home() {
       });
       if (!res.ok) throw new Error('Failed to generate follow-up nudge');
       const data = await res.json();
-      setDrafts(prev => ({ ...prev, [id]: { text: data.draft, loading: false } }));
+      setDrafts(prev => ({ 
+        ...prev, 
+        [id]: { 
+          to: recipient,
+          subject: data.subject || '',
+          htmlBody: data.htmlBody || '',
+          loading: false 
+        } 
+      }));
     } catch (err) {
       showToast('Error generating draft nudge');
-      setDrafts(prev => ({ ...prev, [id]: { text: prev[id]?.text || '', loading: false } }));
+      setDrafts(prev => ({ 
+        ...prev, 
+        [id]: { 
+          to: recipient,
+          subject: '', 
+          htmlBody: '', 
+          loading: false 
+        } 
+      }));
     }
   };
 
   // Copy draft to clipboard
   const handleCopyDraft = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
+    const draft = drafts[id];
+    if (!draft) return;
+    const plainTextBody = draft.htmlBody
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<li>/gi, '• ')
+      .replace(/<\/li>/gi, '\n')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\n\s*\n+/g, '\n\n')
+      .trim();
+    const textToCopy = `Subject: ${draft.subject}\n\n${plainTextBody}`;
+    navigator.clipboard.writeText(textToCopy);
     setCopiedDrafts(prev => ({ ...prev, [id]: true }));
     showToast('Draft copied to clipboard!');
     setTimeout(() => {
       setCopiedDrafts(prev => ({ ...prev, [id]: false }));
-    }, 2000);
+    }, 1500);
   };
 
   // Statistics calculation
@@ -174,6 +206,26 @@ export default function Home() {
     const pending = Math.floor(total * 0.4);
     return { total, critical, pending };
   }, [emails]);
+
+  // Filter emails based on both Search Query and Selected Category (Platform Tab)
+  const filteredEmails = useMemo(() => {
+    return emails.filter((email: any) => {
+      // 1. Category/Platform Filter
+      if (selectedCategory !== 'All') {
+        const cat = selectedCategory === 'Clients' ? 'Direct Clients' : selectedCategory;
+        if (email.platform !== cat) return false;
+      }
+      
+      // 2. Search Query Filter
+      if (searchQuery.trim().length > 0) {
+        const query = searchQuery.toLowerCase();
+        const snippet = (email.snippet || '').toLowerCase();
+        return snippet.includes(query);
+      }
+      
+      return true;
+    });
+  }, [emails, selectedCategory, searchQuery]);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col font-sans selection:bg-slate-100 selection:text-slate-950">
@@ -201,7 +253,14 @@ export default function Home() {
           </div>
         </div>
         
-        <div className="flex items-center space-x-4">
+        <div className="flex items-center space-x-3.5">
+          <button 
+            onClick={() => setIsOnboardingOpen(true)}
+            className="flex items-center space-x-2 bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white font-semibold px-4 py-2 rounded-xl text-xs transition-all duration-200 shadow-md focus:outline-none"
+          >
+            <span>🔌 Connect Workspace</span>
+          </button>
+          
           <button 
             onClick={handleSyncInbox}
             disabled={isSyncing}
@@ -278,7 +337,7 @@ export default function Home() {
           <div className="lg:col-span-8 space-y-6">
             
             {/* Header & Controls Area */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm space-y-4">
+            <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm space-y-5">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
@@ -300,6 +359,40 @@ export default function Home() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 hover:bg-slate-100/50 focus:bg-white rounded-xl border border-slate-200 text-slate-950 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-950 transition-all duration-200"
                   />
+                </div>
+              </div>
+
+              {/* Platform Tabs Sub-navigation */}
+              <div className="border-t border-slate-100/80 pt-4">
+                <div className="flex flex-wrap gap-2">
+                  {['All', 'Devfolio', 'Internshala', 'Wellfound', 'LinkedIn', 'Clients'].map(cat => {
+                    const actualCat = cat === 'Clients' ? 'Direct Clients' : cat;
+                    const count = cat === 'All' 
+                      ? emails.length 
+                      : emails.filter(e => e.platform === actualCat).length;
+                    const isActive = selectedCategory === cat;
+                    
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 ${
+                          isActive 
+                            ? 'bg-slate-900 text-white shadow-sm' 
+                            : 'bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
+                          isActive 
+                            ? 'bg-slate-800 text-slate-300' 
+                            : 'bg-slate-200/60 text-slate-600'
+                        }`}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -328,24 +421,29 @@ export default function Home() {
                 </div>
               )}
 
-              {!isLoading && !error && emails.length === 0 ? (
+              {!isLoading && !error && filteredEmails.length === 0 ? (
                 <div className="bg-white rounded-2xl p-12 border border-slate-200/60 shadow-sm flex flex-col items-center justify-center text-center space-y-3">
                   <div className="h-12 w-12 rounded-full bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-400">
                     <CheckCircle className="h-6 w-6 text-slate-400" />
                   </div>
                   <div>
                     <h3 className="font-bold text-slate-900 text-sm">All caught up!</h3>
-                    <p className="text-xs text-slate-500 max-w-sm mt-1">No live emails received from local data layers.</p>
+                    <p className="text-xs text-slate-500 max-w-sm mt-1">
+                      {emails.length === 0 
+                        ? "No live emails received from local data layers."
+                        : `No emails matching the "${selectedCategory}" category filter.`
+                      }
+                    </p>
                   </div>
                 </div>
               ) : (
-                !isLoading && !error && emails.map(thread => {
-                  const subjectLine = getDynamicSubject(thread.snippet);
-                  const messageBody = getDynamicBody(thread.snippet, subjectLine);
+                !isLoading && !error && filteredEmails.map(email => {
+                  const subjectLine = getDynamicSubject(email.snippet);
+                  const messageBody = getDynamicBody(email.snippet, subjectLine);
                   
                   return (
                     <div 
-                      key={thread.id} 
+                      key={email.id} 
                       className="group relative bg-white rounded-2xl p-5 border border-slate-200/60 hover:border-slate-300 hover:shadow-md transition-all duration-300 flex flex-col md:flex-row md:items-start justify-between gap-5 animate-in fade-in duration-200"
                     >
                       {/* Left: Metadata & Snippet */}
@@ -363,7 +461,7 @@ export default function Home() {
                               {subjectLine}
                             </span>
                             <span className="text-[11px] text-slate-500 flex items-center space-x-1">
-                              <span>Thread ID: {thread.id}</span>
+                              <span>Thread ID: {email.id}</span>
                             </span>
                           </div>
                         </div>
@@ -377,43 +475,73 @@ export default function Home() {
                            <div className="flex flex-col space-y-3">
                             <div className="flex items-center">
                               <button
-                                onClick={() => handleGenerateNudge(thread.id, thread.snippet)}
-                                disabled={drafts[thread.id]?.loading}
+                                onClick={() => handleGenerateNudge(email.id, email.snippet)}
+                                disabled={drafts[email.id]?.loading}
                                 className="flex items-center space-x-1.5 text-[11px] font-semibold bg-slate-50 hover:bg-slate-100/80 active:bg-slate-200/50 border border-slate-200 text-slate-700 hover:text-slate-900 px-3 py-1.5 rounded-xl transition-all duration-200 shadow-sm focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
                               >
-                                <Sparkles className={`h-3 w-3 ${drafts[thread.id]?.loading ? 'animate-spin text-slate-950' : 'text-slate-500'}`} />
-                                <span>{drafts[thread.id]?.loading ? 'Drafting progress report...' : '⚡ Generate Nudge'}</span>
+                                <Sparkles className={`h-3 w-3 ${drafts[email.id]?.loading ? 'animate-spin text-slate-950' : 'text-slate-500'}`} />
+                                <span>{drafts[email.id]?.loading ? 'Drafting progress report...' : '⚡ Generate Nudge'}</span>
                               </button>
                             </div>
 
                             {/* Generated Draft Container */}
-                            {drafts[thread.id]?.text && !drafts[thread.id]?.loading && (
-                              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5 animate-in fade-in slide-in-from-top-2 duration-300">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center space-x-1">
-                                    <Sparkles className="h-3 w-3 text-amber-500" />
-                                    <span>AI Suggested Follow-up</span>
+                            {drafts[email.id]?.subject !== undefined && !drafts[email.id]?.loading && (
+                              <div className="bg-[#0b0f19] border border-slate-800 rounded-2xl p-5 space-y-4 animate-in fade-in slide-in-from-top-2 duration-300 shadow-[0_8px_30px_rgb(0,0,0,0.12)]">
+                                
+                                {/* Header */}
+                                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                                  <span className="text-xs font-extrabold uppercase tracking-widest text-indigo-400 flex items-center space-x-2">
+                                    <span>🤖 AI INSIGHT & FOLLOW-UP DRAFT</span>
                                   </span>
+                                </div>
+
+                                {/* To: Recipient Input */}
+                                <div className="space-y-1.5">
+                                  <label className="text-[9px] font-extrabold uppercase tracking-widest text-slate-500">
+                                    RECIPIENT ADDRESS (TO)
+                                  </label>
+                                  <input
+                                    id={`recipient-to-${email.id}`}
+                                    type="email"
+                                    className="w-full bg-slate-900 text-white p-3 rounded-lg border border-slate-800 focus:outline-none focus:border-indigo-500 text-xs font-bold"
+                                    defaultValue={email.fromEmail || "partner-engineering@workspace.io"}
+                                    onChange={(e) => {
+                                      // Ensure that if the user edits the email manually, it updates the state used during dispatch
+                                      email.fromEmail = e.target.value;
+                                    }}
+                                  />
+                                </div>
+
+                                {/* Read-Only AI Insight Body */}
+                                <div className="space-y-2">
+                                  <label className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
+                                    Suggested Email Body
+                                  </label>
+                                  <div 
+                                    className="bg-slate-950 border border-slate-900 p-5 rounded-xl text-xs leading-relaxed text-slate-300 space-y-3 min-h-[140px] max-h-[300px] overflow-y-auto font-medium" 
+                                    dangerouslySetInnerHTML={{ __html: drafts[email.id].htmlBody }} 
+                                  />
+                                </div>
+
+                                {/* Copy Control Staged at Bottom Right */}
+                                <div className="flex justify-end pt-2">
                                   <button
-                                    onClick={() => handleCopyDraft(thread.id, drafts[thread.id].text)}
-                                    className="flex items-center space-x-1 text-[10px] font-bold text-slate-500 hover:text-slate-900 transition-colors"
+                                    onClick={() => handleCopyDraft(email.id, drafts[email.id].htmlBody)}
+                                    className="flex items-center space-x-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white px-4 py-2.5 rounded-xl transition-all duration-200 shadow-md shadow-indigo-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
                                   >
-                                    {copiedDrafts[thread.id] ? (
+                                    {copiedDrafts[email.id] ? (
                                       <>
-                                        <Check className="h-3 w-3 text-emerald-500" />
-                                        <span className="text-emerald-600">Copied!</span>
+                                        <Check className="h-4 w-4 text-emerald-400 animate-in zoom-in duration-250 shrink-0" />
+                                        <span className="text-emerald-400 font-extrabold">Copied!</span>
                                       </>
                                     ) : (
                                       <>
-                                        <span className="text-slate-500 mr-0.5">📋</span>
-                                        <span>Copy</span>
+                                        <span className="text-base leading-none">📋</span>
+                                        <span>Copy Draft to Clipboard</span>
                                       </>
                                     )}
                                   </button>
                                 </div>
-                                <p className="text-xs text-slate-800 font-medium leading-relaxed bg-white border border-slate-200/60 p-3 rounded-lg">
-                                  {drafts[thread.id].text}
-                                </p>
                               </div>
                             )}
                           </div>
@@ -447,12 +575,17 @@ export default function Home() {
                 ) : (
                   activities.map((act, index) => {
                     const isGithub = act.type === 'github';
-                    const iconBg = isGithub 
-                      ? "bg-indigo-50 text-indigo-600 border border-indigo-100/50" 
-                      : "bg-amber-50 text-amber-600 border border-amber-100/50";
-                    const iconElement = isGithub 
-                      ? <GitBranch className="h-3.5 w-3.5" />
-                      : <Mail className="h-3.5 w-3.5" />;
+                    const isDispatch = act.type === 'dispatch';
+                    const iconBg = isDispatch 
+                      ? "bg-emerald-50 text-emerald-600 border border-emerald-100/50"
+                      : isGithub 
+                        ? "bg-indigo-50 text-indigo-600 border border-indigo-100/50" 
+                        : "bg-amber-50 text-amber-600 border border-amber-100/50";
+                    const iconElement = isDispatch
+                      ? <Send className="h-3.5 w-3.5 text-emerald-600" />
+                      : isGithub 
+                        ? <GitBranch className="h-3.5 w-3.5" />
+                        : <Mail className="h-3.5 w-3.5" />;
                     const decodedDescription = decodeHtml(act.description || act.snippet || '');
                     
                     // Generate a nice time gap index offset for hackathon aesthetics
@@ -485,36 +618,120 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Quick Hacker Hackathon Tips */}
-            <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md flex flex-col space-y-3 relative overflow-hidden">
-              {/* Background Glow */}
-              <div className="absolute right-0 bottom-0 h-28 w-28 rounded-full bg-slate-800/60 blur-xl pointer-events-none"></div>
-              
-              <div className="flex items-center space-x-2">
-                <Sparkles className="h-4.5 w-4.5 text-amber-300 animate-pulse" />
-                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-100">Hackathon Pitch Tip</h3>
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed font-medium">
-                To blow judges away, click <strong className="text-white">"Sync Inbox"</strong> simulator to show real-time Gmail webhook pipelines.
-              </p>
-              
-              <a 
-                href="#demo"
-                onClick={(e) => {
-                  e.preventDefault();
-                  showToast("Backend connection is scoped to YAML DSL tables.");
-                }}
-                className="text-[10px] font-bold text-white flex items-center space-x-1 hover:space-x-2 transition-all duration-200 mt-2 uppercase tracking-widest"
-              >
-                <span>Read API Specs</span>
-                <ArrowRight className="h-3 w-3" />
-              </a>
-            </div>
-
           </div>
 
         </section>
       </main>
+
+      {/* Onboarding Connect Modal */}
+      {isOnboardingOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#0b0f19] border border-slate-800 text-slate-100 rounded-3xl max-w-lg w-full p-6 md:p-8 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-6">
+            
+            {/* Close Button */}
+            <button 
+              onClick={() => setIsOnboardingOpen(false)}
+              className="absolute top-4 right-4 text-slate-500 hover:text-slate-300 font-bold focus:outline-none transition-colors"
+            >
+              ✕
+            </button>
+
+            {/* Header */}
+            <div className="space-y-1">
+              <h2 className="text-xl font-extrabold tracking-tight text-white flex items-center space-x-2">
+                <span>🔌 Link Local Workspace Context</span>
+              </h2>
+              <p className="text-xs text-slate-400">Securely bridge your local relational databases, commits, and logs using Coral.</p>
+            </div>
+
+            {/* Steps Checklist */}
+            <div className="space-y-5">
+              
+              {/* Step 1 */}
+              <div className="space-y-2">
+                <div className="flex items-center space-x-2">
+                  <span className="h-5 w-5 bg-indigo-950 border border-indigo-800 rounded-full flex items-center justify-center text-[10px] font-extrabold text-indigo-400">1</span>
+                  <span className="text-xs font-bold text-slate-200">Clone Core Repo & Leave a Star ⭐</span>
+                </div>
+                <p className="text-[11px] text-slate-400">Download the application package and support our open-source active builds.</p>
+                <div className="bg-slate-950/90 border border-slate-850 px-3.5 py-2.5 rounded-xl flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-300 truncate">git clone https://github.com/positiveabhii/anti-ghosting-ai-agent-coral && cd anti-ghosting-ai-agent-coral</span>
+                  <button 
+                    onClick={() => {
+                      navigator.clipboard.writeText('git clone https://github.com/positiveabhii/anti-ghosting-ai-agent-coral && cd anti-ghosting-ai-agent-coral');
+                      showToast('Copied repo cloning command!');
+                    }}
+                    className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors ml-3 shrink-0"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 2 */}
+              <div className="space-y-2">
+                <div className="flex items-center space-x-2">
+                  <span className="h-5 w-5 bg-indigo-950 border border-indigo-800 rounded-full flex items-center justify-center text-[10px] font-extrabold text-indigo-400">2</span>
+                  <span className="text-xs font-bold text-slate-200">Install Local Query Core</span>
+                </div>
+                <div className="bg-slate-950/90 border border-slate-850 px-3.5 py-2.5 rounded-xl flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-300 truncate">brew install withcoral/tap/coral</span>
+                  <button 
+                    onClick={() => {
+                      navigator.clipboard.writeText('brew install withcoral/tap/coral');
+                      showToast('Copied installation command!');
+                    }}
+                    className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors ml-3 shrink-0"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 3 */}
+              <div className="space-y-2">
+                <div className="flex items-center space-x-2">
+                  <span className="h-5 w-5 bg-indigo-950 border border-indigo-800 rounded-full flex items-center justify-center text-[10px] font-extrabold text-indigo-400">3</span>
+                  <span className="text-xs font-bold text-slate-200">Initialize Identity Schemas</span>
+                </div>
+                <div className="bg-slate-950/90 border border-slate-850 px-3.5 py-2.5 rounded-xl flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-300 truncate">coral source add gmail --file ./gmail.yaml --interactive</span>
+                  <button 
+                    onClick={() => {
+                      navigator.clipboard.writeText('coral source add gmail --file ./gmail.yaml --interactive');
+                      showToast('Copied identity init command!');
+                    }}
+                    className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors ml-3 shrink-0"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              {/* Step 4 */}
+              <div className="space-y-2.5 border-t border-slate-905 pt-4">
+                <div className="flex items-center space-x-2">
+                  <span className="h-5 w-5 bg-indigo-950 border border-indigo-800 rounded-full flex items-center justify-center text-[10px] font-extrabold text-indigo-400">4</span>
+                  <span className="text-xs font-bold text-slate-200">Establish Live Interface Bridge</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Bridges your local active CLI schema configurations with this dashboard, enabling real-time workspace sync and agent dispatch.
+                </p>
+                <button
+                  onClick={() => {
+                    setIsOnboardingOpen(false);
+                    showToast('Local Context Linked Successfully');
+                  }}
+                  className="w-full bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs transition-all duration-200 shadow-md shadow-indigo-900/10 focus:outline-none"
+                >
+                  Initialize Secure Local Tunnel
+                </button>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

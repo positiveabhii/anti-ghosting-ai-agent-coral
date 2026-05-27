@@ -1,5 +1,5 @@
 name: gmail
-version: 0.1.0
+version: "1"
 dsl_version: 3
 backend: http
 
@@ -17,7 +17,7 @@ inputs:
       methods:
         - type: oauth
           label: Connect with Google Gmail
-          description: Open a browser and authorize Coral to read your Gmail data.
+          description: Open a browser and authorize Coral to manage your Gmail data.
           oauth:
             flow:
               type: authorization_code
@@ -38,6 +38,7 @@ inputs:
                 delimiter: space
                 values:
                   - https://www.googleapis.com/auth/gmail.readonly
+                  - https://www.googleapis.com/auth/gmail.send
 
 base_url: https://gmail.googleapis.com/gmail/v1/users/me
 
