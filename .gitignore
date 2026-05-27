@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+
+client_secret_452899604868-rh7rml8vc7maqeo6f1jnbb9t0jqur5ff.apps.googleusercontent.com.json

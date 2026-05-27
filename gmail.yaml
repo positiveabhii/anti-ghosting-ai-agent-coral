@@ -1,0 +1,83 @@
+name: gmail
+version: 0.1.0
+dsl_version: 3
+backend: http
+
+inputs:
+  GMAIL_OAUTH_CLIENT_ID:
+    kind: secret
+    hint: Your Google Cloud Console OAuth 2.0 Client ID
+  GMAIL_OAUTH_CLIENT_SECRET:
+    kind: secret
+    hint: Your Google Cloud Console OAuth 2.0 Client Secret
+  GMAIL_ACCESS_TOKEN:
+    kind: secret
+    hint: Gmail API Access Token. Managed automatically via OAuth or paste a token.
+    credential:
+      methods:
+        - type: oauth
+          label: Connect with Google Gmail
+          description: Open a browser and authorize Coral to read your Gmail data.
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: required
+            redirect_uri: http://127.0.0.1:8080/oauth/callback
+            redirect_uri_port_mode: fixed
+            endpoints:
+              authorization_url: https://accounts.google.com/o/oauth2/v2/auth
+              token_url: https://oauth2.googleapis.com/token
+            client:
+              id:
+                input: GMAIL_OAUTH_CLIENT_ID
+              secret:
+                input: GMAIL_OAUTH_CLIENT_SECRET
+                transport: request_body
+            scopes:
+              scope:
+                delimiter: space
+                values:
+                  - https://www.googleapis.com/auth/gmail.readonly
+
+base_url: https://gmail.googleapis.com/gmail/v1/users/me
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: Bearer {{input.GMAIL_ACCESS_TOKEN}}
+
+test_queries:
+  - SELECT id, threadId FROM gmail.messages LIMIT 1
+
+tables:
+  - name: messages
+    description: List of messages in the user's mailbox.
+    request:
+      method: GET
+      path: /messages
+    response:
+      rows_path:
+        - messages
+    columns:
+      - name: id
+        type: Utf8
+      - name: threadId
+        type: Utf8
+
+  - name: threads
+    description: Threads containing collections of related messages.
+    request:
+      method: GET
+      path: /threads
+    response:
+      rows_path:
+        - threads
+    columns:
+      - name: id
+        type: Utf8
+      - name: snippet
+        type: Utf8
+      - name: historyId
+        type: Utf8
